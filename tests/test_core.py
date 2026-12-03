@@ -5,16 +5,18 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from hooks.pdf_to_text import clean_cache, MAX_AGE_DAYS
 from stacklib.config import DEFAULT, validate
-from stacklib.install import install, command
-from stacklib.transaction import rollback
-from stacklib.usage import last_context, summarize
+from stacklib.install import install, command, read_json
+from stacklib.transaction import rollback, atomic_write
+from stacklib.usage import last_context, summarize, rows
 import argparse
 from unittest.mock import patch
 import stack
@@ -47,6 +49,9 @@ class CoreTests(unittest.TestCase):
             max=300.0,
             mode="warn",
             window_tokens=8000,
+            strategy=None,
+            accept_external_data=False,
+            plugin_active=False,
             dry_run=False
         )
         with contextlib.redirect_stdout(io.StringIO()):
@@ -65,7 +70,7 @@ class CoreTests(unittest.TestCase):
     @patch('builtins.input')
     def test_setup_interactive(self, mock_input, mock_stdin):
         mock_stdin.isatty.return_value = True
-        mock_input.side_effect = ["claude", "setup", "tokens", "150.0", "400.0", "handoff", "9000"]
+        mock_input.side_effect = ["claude", "setup", "tokens", "150.0", "400.0", "handoff", "9000", "handoff"]
 
         args = argparse.Namespace(
             interactive=True,
@@ -76,6 +81,9 @@ class CoreTests(unittest.TestCase):
             max=None,
             mode=None,
             window_tokens=None,
+            strategy=None,
+            accept_external_data=False,
+            plugin_active=False,
             dry_run=False
         )
 
@@ -501,6 +509,78 @@ class CoreTests(unittest.TestCase):
         sessions = sorted([s["agent"] for s in out["sessions"]])
         self.assertEqual(sessions, ["claude", "codex"])
         self.assertTrue(all("session" in s for s in out["sessions"]))
+
+    def test_clean_cache_removes_only_old_files(self):
+        cutoff = time.time() - MAX_AGE_DAYS * 86400
+
+        cache_dir = self.home / ".claude" / "pdf-text-cache"
+        cache_dir.mkdir(parents=True)
+
+        with unittest.mock.patch("hooks.pdf_to_text.CACHE", cache_dir):
+            old_file = cache_dir / "old.txt"
+            old_file.write_text("old")
+            os.utime(old_file, (cutoff - 100, cutoff - 100))
+
+            new_file = cache_dir / "new.txt"
+            new_file.write_text("new")
+            os.utime(new_file, (cutoff + 100, cutoff + 100))
+
+            non_txt_file = cache_dir / "old.not_txt"
+            non_txt_file.write_text("not txt")
+            os.utime(non_txt_file, (cutoff - 100, cutoff - 100))
+
+            clean_cache()
+
+            self.assertFalse(old_file.exists())
+            self.assertTrue(new_file.exists())
+            self.assertTrue(non_txt_file.exists())
+
+    def test_atomic_write_cleans_up_temp_file_on_error(self):
+        p = self.home / "test_file.txt"
+        with self.assertRaises(TypeError):
+            atomic_write(p, None)
+
+        tmps = list(self.home.glob("test_file.txt.tmp-*"))
+        self.assertEqual(tmps, [])
+        self.assertFalse(p.exists())
+
+    def test_read_json_raises_value_error_for_non_dict(self):
+        p = self.home / "test.json"
+        p.write_text("[]")
+        with self.assertRaisesRegex(ValueError, "Expected JSON object: test.json"):
+            read_json(p)
+
+    def test_rows_yields_only_valid_dicts(self):
+        p = self.home / "mixed_json.jsonl"
+        with p.open("wb") as f:
+            f.write(b'{"valid": "dict"}\n')
+            f.write(b'[1, 2, 3]\n')
+            f.write(b'{"missing_quote: }\n')
+            f.write(b'\x80\n')
+            f.write(b'{"valid": "dict2"}\n')
+
+        result = list(rows(p))
+        self.assertEqual(result, [{"valid": "dict"}, {"valid": "dict2"}])
+
+    def test_statusline_get(self):
+        with patch('sys.stdin', io.StringIO('{}')), patch('sys.stdout', io.StringIO()):
+            import hooks.statusline as sl
+
+        original_d = sl.d
+        try:
+            sl.d = {'a': {'b': {'c': 42}}}
+            self.assertEqual(sl.get('a', 'b', 'c'), 42)
+            self.assertIsNone(sl.get('a', 'b', 'd'))
+            self.assertIsNone(sl.get('x'))
+            self.assertIsNone(sl.get('a', 'b', 'c', 'd'))
+
+            sl.d = {'a': 'not a dict'}
+            self.assertIsNone(sl.get('a', 'b'))
+
+            sl.d = {}
+            self.assertIsNone(sl.get('a'))
+        finally:
+            sl.d = original_d
 
 if __name__ == "__main__":
     unittest.main()
