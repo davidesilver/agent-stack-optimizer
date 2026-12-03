@@ -110,6 +110,11 @@ Mods (Claude Code 2.1.287+) are separate plugins and are **not** bundled or inst
 | [cache-tax](https://github.com/karanb192/cache-tax) | Warns before, or drops once, a message sent to a cold prompt cache and shows the rewrite cost | Useful. Use `/cache-tax guard warn`; its `keepwarm` pings cost tokens |
 | [blast-radius](https://github.com/anthropics/claude-code-playground/tree/main/claude-code/mods/blast-radius) | Holds `rm -rf`, `git reset --hard`, force push and migrations and shows what they would touch | Safety, no token savings |
 | [filetree](https://github.com/data-goblin/claude-code-filetree) and Savvy Progress | Show files touched, progress and subagent cost | Visibility only, no savings |
+| cache-clock (Ben AI mod, benai-mods; public copy: [jz-wilson/claude-mods](https://github.com/jz-wilson/claude-mods)) | Countdown until the chat's cache goes cold, with a "Keep warm" button | Recommended, next to cache-tax. Keep warm costs tokens; the 1-hour subscription timer is the author's claim and was not found in Anthropic's documentation |
+| effort-optimizer (same source) | Picks the effort level for each prompt with a Sonnet call | To be measured: every prompt costs an AI call and net savings are not demonstrated. Compare with `stack.py report` on similar tasks |
+| chat-inventory, screen-share (same source) | Panel of what the chat has used; masks names, emails, phone numbers and amounts while screen recording | Visibility and privacy, no token savings. Screen-share only masks what Claude Code draws |
+
+Not recommended here: brain-dump and reflect (they are inserted in front of every prompt and consume quota; reflect writes to memory), where-am-i, and switchboard (already covered by `/plugin` and `claude --safe-mode`). Mods run with your permissions: read the code before enabling them. Sources: Ben AI video https://www.youtube.com/watch?v=bTqizdva04g, public copy https://github.com/jz-wilson/claude-mods (unverified), review https://georgemoreas.com/insights/claude-mods-worth-installing.
 
 Load a local mod with `claude --plugin-dir <path>`, or persistently through `env.CLAUDE_CODE_PLUGIN_DIRS` in `settings.json` (path-separated list).
 
